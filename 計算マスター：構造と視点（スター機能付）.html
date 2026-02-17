@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>計算マスター(構造と視点）</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap');
+        
+        body { 
+            font-family: "UD Digital Kyokasho-tai-R", "UD Digital Kyokasho-tai", "BIZ UDPGothic", "Meiryo", sans-serif;
+            touch-action: none; 
+            background-color: #f8fafc; 
+            overflow: hidden; 
+            height: 100dvh; 
+            width: 100vw;
+        }
+        
+        /* カスタムアニメーション */
+        @keyframes pop { 0% { transform: scale(0.9); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+        .animate-pop { animation: pop 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+        
+        @keyframes slideIn { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        .animate-slide-in { animation: slideIn 0.4s ease-out forwards; }
+        
+        @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+        .shake { animation: shake 0.3s; }
+
+        @keyframes star-pop { 0% { transform: scale(1); } 50% { transform: scale(1.5) rotate(10deg); } 100% { transform: scale(1); } }
+        .animate-star-pop { animation: star-pop 0.3s ease-out; }
+
+        .btn-press:active { transform: translateY(2px); box-shadow: none; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="text-slate-700 select-none">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // --- 音声ユーティリティ ---
+        const playSound = (type) => {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain); gain.connect(ctx.destination);
+            const t = ctx.currentTime;
+            
+            if (type === 'correct') {
+                osc.type = 'sine'; 
+                osc.frequency.setValueAtTime(880, t); osc.frequency.exponentialRampToValueAtTime(1760, t + 0.1);
+                gain.gain.setValueAtTime(0.2, t); gain.gain.exponentialRampToValueAtTime(0.01, t + 0.1);
+                osc.start(t); osc.stop(t + 0.1);
+            } else if (type === 'wrong') {
+                osc.type = 'sawtooth'; 
+                osc.frequency.setValueAtTime(150, t); osc.frequency.linearRampToValueAtTime(100, t + 0.2);
+                gain.gain.setValueAtTime(0.2, t); gain.gain.exponentialRampToValueAtTime(0.01, t + 0.2);
+                osc.start(t); osc.stop(t + 0.2);
+            } else if (type === 'tap') {
+                osc.type = 'triangle'; 
+                osc.frequency.setValueAtTime(600, t); 
+                gain.gain.setValueAtTime(0.05, t); gain.gain.exponentialRampToValueAtTime(0.01, t + 0.05);
+                osc.start(t); osc.stop(t + 0.05);
+            } else if (type === 'hint') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1200, t); 
+                gain.gain.setValueAtTime(0.1, t); gain.gain.linearRampToValueAtTime(0, t + 0.3);
+                osc.start(t); osc.stop(t + 0.3);
+            } else if (type === 'spend') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1200, t); osc.frequency.exponentialRampToValueAtTime(800, t + 0.3);
+                gain.gain.setValueAtTime(0.2, t); gain.gain.linearRampToValueAtTime(0, t + 0.3);
+                osc.start(t); osc.stop(t + 0.3);
+            }
+        };
+
+        // --- ステージ定義 ---
+        const STAGES = {
+            STEP1: {
+                id: 'STEP1',
+                title: '19 × 9 の拡張',
+                subTitle: '九九のつぎへ',
+                color: 'bg-indigo-500',
+                lightColor: 'bg-indigo-50',
+                borderColor: 'border-indigo-200',
+                textColor: 'text-indigo-600',
+                desc: '11〜19 × 1桁。パターンとして覚えよう。'
+            },
+            STEP2: {
+                id: 'STEP2',
+                title: '魔法の数字',
+                subTitle: '構造を見抜く',
+                color: 'bg-purple-500',
+                lightColor: 'bg-purple-50',
+                borderColor: 'border-purple-200',
+                textColor: 'text-purple-600',
+                desc: '×5は2個分で×10、×25は4個分で×100だね'
+            },
+            STEP3: {
+                id: 'STEP3',
+                title: '2桁 × 1桁 (基礎)',
+                subTitle: '繰り上がりなし',
+                color: 'bg-emerald-500',
+                lightColor: 'bg-emerald-50',
+                borderColor: 'border-emerald-200',
+                textColor: 'text-emerald-600',
+                desc: 'まずは分解して考える練習。ワーキングメモリの準備体操。'
+            },
+            STEP4: {
+                id: 'STEP4',
+                title: '2桁 × 1桁 (実践)',
+                subTitle: '繰り上がりあり',
+                color: 'bg-orange-500',
+                lightColor: 'bg-orange-50',
+                borderColor: 'border-orange-200',
+                textColor: 'text-orange-600',
+                desc: '保持しながら計算する。真の計算力が試される。'
+            }
+        };
+
+        // --- 問題生成ロジック ---
+        const generateProblem = (stageId) => {
+            let d, m, hint = null;
+
+            switch (stageId) {
+                case 'STEP1': // 11~19 × 1~9
+                    d = Math.floor(Math.random() * 9) + 11;
+                    m = Math.floor(Math.random() * 9) + 1;
+                    break;
+                case 'STEP2': // 魔法の数字
+                    const rand = Math.random();
+                    const Red = ({children}) => <span className="text-rose-500 font-bold">{children}</span>;
+                    if (rand < 0.33) {
+                        m = 5; d = (Math.floor(Math.random() * 44) + 6) * 2;
+                        hint = (<div className="text-xl leading-normal"><div>5 × <Red>2</Red> = 10</div><div>{d} × 10 = {d*10}</div><div className="mt-2 border-t border-slate-200 pt-2"><Red>2</Red>でわると…？</div></div>);
+                    } else if (rand < 0.66) {
+                        m = 50; d = (Math.floor(Math.random() * 9) + 1) * 2;
+                        hint = (<div className="text-xl leading-normal"><div>50 × <Red>2</Red> = 100</div><div>{d} × 100 = {d*100}</div><div className="mt-2 border-t border-slate-200 pt-2"><Red>2</Red>でわると…？</div></div>);
+                    } else {
+                        m = 25; d = (Math.floor(Math.random() * 9) + 1) * 4;
+                        hint = (<div className="text-xl leading-normal"><div>25 × <Red>4</Red> = 100</div><div>{d} × 100 = {d*100}</div><div className="mt-2 border-t border-slate-200 pt-2"><Red>4</Red>でわると…？</div></div>);
+                    }
+                    break;
+                case 'STEP3': // 2桁×1桁 (繰り上がりなし)
+                    while (true) {
+                        d = Math.floor(Math.random() * 89) + 11; m = Math.floor(Math.random() * 8) + 2;
+                        if ((d % 10) * m < 10) break; 
+                    }
+                    break;
+                case 'STEP4': // 2桁×1桁 (繰り上がりあり)
+                    while (true) {
+                        d = Math.floor(Math.random() * 89) + 11; m = Math.floor(Math.random() * 8) + 2;
+                        if ((d % 10) * m >= 10) break;
+                    }
+                    break;
+                default: d = 10; m = 10;
+            }
+            return { d, m, a: d * m, hint };
+        };
+
+        // --- UIコンポーネント: スター表示（常時表示） ---
+        const StarDisplay = ({ count, isAnimating }) => (
+            <div className="fixed top-3 right-4 z-50 flex items-center gap-2 bg-white/90 backdrop-blur-sm px-4 py-2 rounded-full shadow-sm border-2 border-yellow-200">
+                <span className={`text-2xl transition-transform ${isAnimating ? 'animate-star-pop' : ''}`}>⭐</span>
+                <span className="text-xl font-black text-yellow-600 font-mono">{count}</span>
+            </div>
+        );
+
+        // --- UIコンポーネント: テンキー ---
+        const TenKey = ({ onInput, onClear, onEnter, disabled }) => (
+            <div className="grid grid-cols-3 gap-2 p-2 w-full max-w-sm mx-auto h-64">
+                {[7, 8, 9, 4, 5, 6, 1, 2, 3].map(n => (
+                    <button key={n} className="bg-white rounded-xl shadow-sm border-b-4 border-slate-200 active:border-b-0 active:translate-y-1 text-2xl font-bold text-slate-600 transition-all"
+                        onClick={() => !disabled && onInput(n)}>{n}</button>
+                ))}
+                <button onClick={onClear} className="bg-rose-50 rounded-xl shadow-sm border-b-4 border-rose-100 active:border-b-0 active:translate-y-1 text-lg font-bold text-rose-500">C</button>
+                <button onClick={() => !disabled && onInput(0)} className="bg-white rounded-xl shadow-sm border-b-4 border-slate-200 active:border-b-0 active:translate-y-1 text-2xl font-bold text-slate-600">0</button>
+                <button onClick={onEnter} className="bg-emerald-500 rounded-xl shadow-sm border-b-4 border-emerald-600 active:border-b-0 active:translate-y-1 text-lg font-bold text-white">OK</button>
+            </div>
+        );
+
+        // --- UIコンポーネント: モーダル群 ---
+        const HintModal = ({ text, onClose, color }) => (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40 p-6 animate-pop" onClick={onClose}>
+                <div className="bg-white w-full max-w-xs rounded-3xl p-6 shadow-2xl relative" onClick={e => e.stopPropagation()}>
+                    <div className={`absolute top-0 left-0 right-0 h-3 ${color} rounded-t-3xl`}></div>
+                    <h3 className="text-center font-bold text-slate-500 mb-4 mt-2">💡 ヒント</h3>
+                    <div className="text-2xl font-black text-center text-slate-700 whitespace-pre-wrap leading-relaxed mb-6">{text}</div>
+                    <button onClick={onClose} className={`w-full py-3 rounded-xl font-bold text-white shadow-md btn-press ${color}`}>わかった！</button>
+                </div>
+            </div>
+        );
+
+        const DeleteConfirmModal = ({ onConfirm, onCancel }) => (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40 p-6 animate-pop" onClick={onCancel}>
+                <div className="bg-white w-full max-w-xs rounded-3xl p-6 shadow-2xl relative" onClick={e => e.stopPropagation()}>
+                    <h3 className="text-center font-bold text-slate-700 mb-2 mt-2">記録を削除しますか？</h3>
+                    <p className="text-center text-xs text-slate-400 mb-6">この操作は取り消せません</p>
+                    <div className="flex gap-3">
+                        <button onClick={onCancel} className="flex-1 py-3 rounded-xl font-bold text-slate-500 bg-slate-100 shadow-sm btn-press">やめる</button>
+                        <button onClick={onConfirm} className="flex-1 py-3 rounded-xl font-bold text-white bg-rose-500 shadow-md btn-press">消す</button>
+                    </div>
+                </div>
+            </div>
+        );
+
+        // --- メインアプリ ---
+        const App = () => {
+            const [view, setView] = useState('MENU');
+            const [stage, setStage] = useState(null);
+            const [problems, setProblems] = useState([]);
+            const [currentIdx, setCurrentIdx] = useState(0);
+            const [input, setInput] = useState('');
+            const [feedback, setFeedback] = useState('none');
+            const [score, setScore] = useState({ correct: 0, total: 0 });
+            const [startTime, setStartTime] = useState(0);
+            const [endTime, setEndTime] = useState(0);
+            const [showHint, setShowHint] = useState(false);
+            const [showDeleteModal, setShowDeleteModal] = useState(false);
+            const [starAnimating, setStarAnimating] = useState(false);
+
+            // --- 永続化データ (スター & 履歴) ---
+            const [stars, setStars] = useState(() => {
+                try { return parseInt(localStorage.getItem('calcMaster_stars') || '0'); } catch { return 0; }
+            });
+            const [rewardLogs, setRewardLogs] = useState(() => {
+                try { return JSON.parse(localStorage.getItem('calcMaster_rewards') || '[]'); } catch { return []; }
+            });
+            const [history, setHistory] = useState(() => {
+                try { return JSON.parse(localStorage.getItem('calcMaster_history') || '[]'); } catch { return []; }
+            });
+
+            // 永続化処理
+            useEffect(() => localStorage.setItem('calcMaster_stars', stars), [stars]);
+            useEffect(() => localStorage.setItem('calcMaster_rewards', JSON.stringify(rewardLogs)), [rewardLogs]);
+            useEffect(() => localStorage.setItem('calcMaster_history', JSON.stringify(history)), [history]);
+
+            // スター加算処理
+            const addStar = () => {
+                setStars(s => s + 1);
+                setStarAnimating(true);
+                setTimeout(() => setStarAnimating(false), 300);
+            };
+
+            // ゲーム開始
+            const startGame = (stageId) => {
+                const count = 10;
+                setStage(STAGES[stageId]);
+                setProblems(Array(count).fill(0).map(() => generateProblem(stageId)));
+                setCurrentIdx(0);
+                setInput('');
+                setScore({ correct: 0, total: count });
+                setStartTime(Date.now());
+                setShowHint(false);
+                setView('GAME');
+            };
+
+            const handleInput = (num) => {
+                if (input.length > 4) return;
+                playSound('tap');
+                setInput(prev => prev + num);
+            };
+
+            const handleClear = () => {
+                playSound('tap');
+                setInput('');
+            };
+
+            const checkAnswer = () => {
+                if (!input) return;
+                const p = problems[currentIdx];
+                if (parseInt(input) === p.a) {
+                    playSound('correct');
+                    setFeedback('correct');
+                    setScore(s => ({ ...s, correct: s.correct + 1 }));
+                    addStar(); // 正解でスター獲得
+                    setTimeout(nextProblem, 500); 
+                } else {
+                    playSound('wrong');
+                    setFeedback('wrong');
+                    setTimeout(() => {
+                        setFeedback('none');
+                        setInput('');
+                    }, 800);
+                }
+            };
+
+            const nextProblem = () => {
+                setFeedback('none');
+                setInput('');
+                setShowHint(false);
+                if (currentIdx < problems.length - 1) {
+                    setCurrentIdx(c => c + 1);
+                } else {
+                    const end = Date.now();
+                    setEndTime(end);
+                    setHistory(prev => [{
+                        id: Date.now(),
+                        date: Date.now(),
+                        stageId: stage.id,
+                        correct: score.correct + (feedback==='correct'?1:0), // 最終問題正解時の考慮（ReactのState更新ラグ対策）
+                        total: score.total,
+                        timeSec: ((end - startTime) / 1000).toFixed(1)
+                    }, ...prev]);
+                    setView('RESULT');
+                }
+            };
+
+            const handleDeleteConfirm = () => {
+                setHistory([]);
+                setShowDeleteModal(false);
+            };
+
+            const formatDate = (ts) => {
+                const d = new Date(ts);
+                return `${d.getMonth()+1}/${d.getDate()} ${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}`;
+            };
+
+            // --- 保護者用管理ロジック ---
+            const spendStars = (amount) => {
+                const cost = parseInt(amount);
+                if (isNaN(cost) || cost <= 0) return;
+                if (stars < cost) {
+                    alert('スターが足りません！');
+                    return;
+                }
+                if (confirm(`${cost}個のスターを使いますか？\n（ご褒美と交換します）`)) {
+                    playSound('spend');
+                    setStars(s => s - cost);
+                    setRewardLogs(prev => [{
+                        id: Date.now(),
+                        date: Date.now(),
+                        amount: cost
+                    }, ...prev]);
+                }
+            };
+
+            // --- 画面レンダリング ---
+            return (
+                <>
+                    {/* 常時表示のスターカウンター */}
+                    <StarDisplay count={stars} isAnimating={starAnimating} />
+
+                    {view === 'MENU' && (
+                        <div className="max-w-md mx-auto h-full flex flex-col bg-slate-50 relative">
+                            <header className="p-6 pt-10 pb-4 text-center">
+                                <h1 className="text-3xl font-black text-slate-800 tracking-tight mb-2">計算マスター</h1>
+                                <p className="text-slate-400 font-bold text-sm">九九の、その先へ。</p>
+                            </header>
+                            
+                            {/* リストのパディングを増やして下切れを防止(pb-24) */}
+                            <div className="flex-1 overflow-y-auto px-6 pb-24 space-y-4 no-scrollbar">
+                                <div className="flex justify-end">
+                                    <button onClick={() => setView('HISTORY')} className="text-sm font-bold text-slate-500 bg-white px-4 py-2 rounded-full shadow-sm border border-slate-200 active:scale-95 transition-transform flex items-center gap-2">
+                                        <span>📅</span> 記録とごほうび
+                                    </button>
+                                </div>
+                                {Object.values(STAGES).map(s => (
+                                    <div key={s.id} onClick={() => startGame(s.id)}
+                                        className={`relative bg-white rounded-2xl p-5 shadow-sm border-2 ${s.borderColor} active:scale-95 transition-all cursor-pointer overflow-hidden group`}>
+                                        <div className={`absolute top-0 right-0 p-1 px-3 rounded-bl-xl text-xs font-bold text-white ${s.color}`}>{s.id}</div>
+                                        <div className="flex items-center gap-4">
+                                            <div className={`w-12 h-12 rounded-full ${s.lightColor} flex items-center justify-center text-2xl`}>
+                                                {s.id==='STEP1'?'🚀':s.id==='STEP2'?'🪄':s.id==='STEP3'?'🧩':'🔥'}
+                                            </div>
+                                            <div>
+                                                <h2 className={`text-lg font-black ${s.textColor}`}>{s.title}</h2>
+                                                <p className="text-xs font-bold text-slate-400 mb-1">{s.subTitle}</p>
+                                                <p className="text-xs text-slate-500 leading-tight">{s.desc}</p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {view === 'HISTORY' && (
+                        <HistoryView 
+                            history={history} 
+                            rewardLogs={rewardLogs}
+                            onBack={() => setView('MENU')}
+                            onDelete={() => setShowDeleteModal(true)}
+                            formatDate={formatDate}
+                            onSpend={spendStars}
+                            currentStars={stars}
+                        />
+                    )}
+
+                    {view === 'GAME' && stage && (
+                        <div className={`max-w-md mx-auto h-full flex flex-col relative ${stage.lightColor}`}>
+                            <div className="p-4 flex justify-between items-center">
+                                <button onClick={() => setView('MENU')} className="text-slate-400 font-bold text-sm bg-white/50 px-3 py-1 rounded-full">やめる</button>
+                                <div className={`font-black ${stage.textColor} bg-white px-4 py-1 rounded-full shadow-sm`}>Q. {currentIdx + 1} / {problems.length}</div>
+                                <div className="w-16"></div>
+                            </div>
+                            <div className="flex-1 flex flex-col items-center justify-center p-4">
+                                <div className={`w-full bg-white rounded-[2rem] shadow-xl p-8 flex flex-col items-center justify-center mb-6 relative overflow-hidden transition-all duration-300 ${feedback==='wrong'?'shake border-2 border-rose-400':''} ${feedback==='correct'?'border-2 border-emerald-400 transform scale-105':''}`}>
+                                    <div className="text-slate-400 font-bold text-xs absolute top-4 left-0 w-full text-center tracking-widest">{stage.title}</div>
+                                    <div className="flex items-center gap-2 text-[4rem] font-black text-slate-700 leading-none mt-2">
+                                        <span>{problems[currentIdx].d}</span><span className="text-slate-300 text-3xl">×</span><span>{problems[currentIdx].m}</span>
+                                    </div>
+                                    <div className="w-full h-1 bg-slate-100 my-6 rounded-full"></div>
+                                    <div className={`text-[3.5rem] font-black h-20 flex items-center justify-center tracking-widest ${input?'text-slate-800':'text-slate-200'}`}>{input||'?'}</div>
+                                    {problems[currentIdx].hint && feedback==='none' && (
+                                        <button onClick={() => { playSound('hint'); setShowHint(true); }} className="absolute bottom-4 right-4 bg-yellow-100 text-yellow-600 px-3 py-1.5 rounded-full text-sm font-bold shadow-sm flex items-center gap-1 active:scale-95 transition-transform"><span>💡</span> ヒント</button>
+                                    )}
+                                    {feedback === 'correct' && <div className="absolute inset-0 flex items-center justify-center bg-white/80 z-10 animate-pop"><div className="text-emerald-500 text-8xl">⭕</div></div>}
+                                </div>
+                            </div>
+                            <div className="bg-white rounded-t-[2rem] shadow-[0_-4px_20px_rgba(0,0,0,0.05)] pt-6 pb-8 px-4 z-20">
+                                <TenKey onInput={handleInput} onClear={handleClear} onEnter={checkAnswer} disabled={feedback !== 'none'} />
+                            </div>
+                            {showHint && problems[currentIdx].hint && <HintModal text={problems[currentIdx].hint} color={stage.color} onClose={() => setShowHint(false)} />}
+                        </div>
+                    )}
+
+                    {view === 'RESULT' && (
+                        <div className="max-w-md mx-auto h-full flex flex-col items-center justify-center bg-slate-50 p-6 animate-pop">
+                            <div className="text-[6rem] mb-4">{score.correct === score.total ? '👑' : '👏'}</div>
+                            <h2 className="text-2xl font-black text-slate-700 mb-8">{score.correct === score.total ? '全問せいかい！' : 'おつかれさま！'}</h2>
+                            <div className="bg-white rounded-3xl p-8 w-full shadow-lg mb-8 space-y-6">
+                                <div className="flex justify-between items-end border-b border-slate-100 pb-2">
+                                    <span className="text-slate-400 font-bold">正解数</span>
+                                    <span className="text-3xl font-black text-slate-700">{score.correct} <span className="text-sm font-normal text-slate-400">/ {score.total}</span></span>
+                                </div>
+                                <div className="flex justify-between items-end">
+                                    <span className="text-slate-400 font-bold">タイム</span>
+                                    <span className="text-3xl font-black text-slate-700">{((endTime - startTime) / 1000).toFixed(1)} <span className="text-sm font-normal text-slate-400">秒</span></span>
+                                </div>
+                                <div className="flex justify-between items-end bg-yellow-50 p-3 rounded-xl">
+                                    <span className="text-yellow-600 font-bold">獲得スター</span>
+                                    <span className="text-3xl font-black text-yellow-600">+{score.correct} <span className="text-lg">⭐</span></span>
+                                </div>
+                            </div>
+                            <div className="w-full space-y-3">
+                                <button onClick={() => startGame(stage.id)} className={`w-full py-4 rounded-xl font-bold text-white shadow-md btn-press ${stage.color}`}>もういちど！</button>
+                                <div className="flex gap-2">
+                                    <button onClick={() => setView('MENU')} className="flex-1 py-4 bg-white text-slate-500 rounded-xl font-bold shadow-sm border border-slate-200 btn-press">メニューへ</button>
+                                    <button onClick={() => setView('HISTORY')} className="flex-1 py-4 bg-white text-indigo-500 rounded-xl font-bold shadow-sm border border-indigo-100 btn-press flex justify-center items-center gap-1"><span>📅</span> 記録</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {showDeleteModal && <DeleteConfirmModal onConfirm={handleDeleteConfirm} onCancel={() => setShowDeleteModal(false)} />}
+                </>
+            );
+        };
+
+        // --- History View Component (保護者用パネル含む) ---
+        const HistoryView = ({ history, rewardLogs, onBack, onDelete, formatDate, onSpend, currentStars }) => {
+            const [activeTab, setActiveTab] = useState('STUDY'); // STUDY or REWARD
+            const [spendAmount, setSpendAmount] = useState('');
+            const [showParentPanel, setShowParentPanel] = useState(false);
+
+            return (
+                <div className="max-w-md mx-auto h-full flex flex-col bg-slate-50 relative">
+                    <div className="p-4 flex items-center justify-between bg-white shadow-sm z-10">
+                        <button onClick={onBack} className="text-slate-400 font-bold text-sm">戻る</button>
+                        <h2 className="font-black text-slate-700">記録とごほうび</h2>
+                        <div className="w-8"></div>
+                    </div>
+
+                    <div className="p-2 flex gap-2 mx-4 mt-4 bg-slate-200 rounded-xl">
+                        <button onClick={() => setActiveTab('STUDY')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-colors ${activeTab==='STUDY'?'bg-white text-slate-700 shadow-sm':'text-slate-400'}`}>学習記録</button>
+                        <button onClick={() => setActiveTab('REWARD')} className={`flex-1 py-2 rounded-lg text-sm font-bold transition-colors ${activeTab==='REWARD'?'bg-white text-yellow-600 shadow-sm':'text-slate-400'}`}>ごほうび</button>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                        {activeTab === 'STUDY' && (
+                            <>
+                                {history.length === 0 ? (
+                                    <div className="text-center text-slate-400 mt-20 text-sm font-bold">まだ記録がありません</div>
+                                ) : (
+                                    history.map(h => (
+                                        <div key={h.id} className="bg-white p-3 rounded-xl border border-slate-100 flex items-center text-sm shadow-sm">
+                                            <div className="w-1/4 text-xs text-slate-400 font-mono">{formatDate(h.date).split(' ')[0]}<br/>{formatDate(h.date).split(' ')[1]}</div>
+                                            <div className="w-1/4 font-bold text-center text-slate-600">{h.stageId}</div>
+                                            <div className="w-1/4 text-center font-bold text-slate-600">{h.correct}/{h.total}</div>
+                                            <div className="w-1/4 text-right font-mono text-slate-500">{h.timeSec}s</div>
+                                        </div>
+                                    ))
+                                )}
+                                {history.length > 0 && (
+                                    <div className="pt-8 pb-4 text-center">
+                                        <button onClick={onDelete} className="text-xs text-rose-400 font-bold border border-rose-200 px-4 py-2 rounded-full hover:bg-rose-50">すべての記録を消す</button>
+                                    </div>
+                                )}
+                            </>
+                        )}
+
+                        {activeTab === 'REWARD' && (
+                            <div className="space-y-6">
+                                <div className="bg-gradient-to-br from-yellow-400 to-orange-500 rounded-2xl p-6 text-white text-center shadow-lg">
+                                    <div className="text-sm font-bold opacity-90 mb-1">現在のスター</div>
+                                    <div className="text-6xl font-black mb-2">{currentStars}</div>
+                                    <div className="text-xs opacity-75">がんばってためよう！</div>
+                                </div>
+
+                                <div className="border-t border-slate-200 pt-4">
+                                    <button onClick={() => setShowParentPanel(!showParentPanel)} className="w-full text-center text-xs text-slate-400 font-bold mb-4">
+                                        {showParentPanel ? '▼ 保護者メニューを閉じる' : '▶ 保護者メニューを開く（使う）'}
+                                    </button>
+                                    
+                                    {showParentPanel && (
+                                        <div className="bg-white p-4 rounded-xl border-2 border-slate-100 mb-6">
+                                            <h3 className="text-sm font-bold text-slate-700 mb-3">スターを使う（保護者用）</h3>
+                                            <div className="flex gap-2">
+                                                <input type="number" value={spendAmount} onChange={(e) => setSpendAmount(e.target.value)} placeholder="数" className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-3 font-bold text-slate-700 outline-none focus:border-indigo-400" />
+                                                <button onClick={() => { onSpend(spendAmount); setSpendAmount(''); }} className="bg-indigo-500 text-white font-bold px-4 py-2 rounded-lg shadow-md btn-press">使う</button>
+                                            </div>
+                                            <p className="text-xs text-slate-400 mt-2">※お子様と相談して、ご褒美と交換したときに入力してください。</p>
+                                        </div>
+                                    )}
+
+                                    <h3 className="font-bold text-slate-500 text-sm mb-2 px-2">使った履歴</h3>
+                                    {rewardLogs.length === 0 ? (
+                                        <div className="text-center text-slate-400 text-xs py-4">まだ履歴がありません</div>
+                                    ) : (
+                                        rewardLogs.map(log => (
+                                            <div key={log.id} className="bg-white p-3 rounded-xl border border-slate-100 flex items-center justify-between text-sm shadow-sm">
+                                                <div className="text-xs text-slate-400 font-mono">{formatDate(log.date)}</div>
+                                                <div className="font-bold text-slate-600">ごほうびと交換</div>
+                                                <div className="font-black text-rose-500">-{log.amount} ⭐</div>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
